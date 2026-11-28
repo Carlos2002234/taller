@@ -213,6 +213,49 @@ function crear_pedido(array $datos, array $carrito): array
     return ['pedido' => $pedido];
 }
 
+/**
+ * Idempotencia del checkout sin tocar la base: un archivo por intento en storage/cache/checkout,
+ * bloqueado con flock mientras se crea el pedido. Un segundo envío con el mismo intento espera al
+ * primero y recibe el ID del pedido ya creado. El candado se suelta solo al terminar la petición.
+ * Si la carpeta no se puede usar, devuelve [null, null] y el checkout sigue como siempre (nunca bloquea ventas).
+ * Devuelve [candado|null, id de pedido ya creado|null].
+ */
+function checkout_tomar_intento(string $intento): array
+{
+    $carpeta = RAIZ . '/storage/cache/checkout';
+    if (!is_dir($carpeta) && !@mkdir($carpeta, 0750, true) && !is_dir($carpeta)) {
+        return [null, null];
+    }
+    // Limpieza ocasional: intentos de más de 1 día
+    if (random_int(1, 50) === 1) {
+        foreach (glob($carpeta . '/*.intento') ?: [] as $viejo) {
+            if (filemtime($viejo) < time() - 86400) {
+                @unlink($viejo);
+            }
+        }
+    }
+    $candado = @fopen($carpeta . '/' . $intento . '.intento', 'c+');
+    if (!$candado || !flock($candado, LOCK_EX)) {
+        return [null, null];
+    }
+    $id = (int) trim((string) stream_get_contents($candado));
+    return [$candado, $id > 0 ? $id : null];
+}
+
+/**
+ * Anota qué pedido creó este intento (lo leerá un envío repetido).
+ */
+function checkout_registrar_intento($candado, int $pedidoId): void
+{
+    if (!is_resource($candado)) {
+        return;
+    }
+    ftruncate($candado, 0);
+    rewind($candado);
+    fwrite($candado, (string) $pedidoId);
+    fflush($candado);
+}
+
 function registrar_estado(PDO $db, int $pedidoId, ?string $anterior, string $nuevo, string $origen, ?string $nota = null, ?int $usuarioId = null): void
 {
     $db->prepare(

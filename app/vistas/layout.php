@@ -95,7 +95,12 @@ if (http_response_code() === 200 && !$meta['noindex']) {
 
     <?php require RAIZ . '/app/vistas/parciales/header.php'; ?>
 
-    <main id="contenido" class="flex-1 <?= $meta['fondo_claro'] ? 'fondo-claro bg-rivera-gris text-rivera-negro' : '' ?>">
+    <?php
+    // Páginas con datos personales del cliente (nombre, teléfono, dirección, montos): Microsoft Clarity
+    // enmascara TODO el texto de <main> (no sale de este navegador). Las demás páginas se graban igual que antes.
+    $paginaPrivada = in_array(explode('/', ruta_actual())[0], ['checkout', 'pedido-confirmado', 'mi-pedido', 'contacto'], true);
+    ?>
+    <main id="contenido" class="flex-1 <?= $meta['fondo_claro'] ? 'fondo-claro bg-rivera-gris text-rivera-negro' : '' ?>"<?= $paginaPrivada ? ' data-clarity-mask="True"' : '' ?>>
         <?= $contenido ?>
     </main>
 

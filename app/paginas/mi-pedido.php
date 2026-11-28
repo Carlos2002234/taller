@@ -2,6 +2,8 @@
 /**
  * Consulta de pedido: el cliente escribe número de pedido + teléfono.
  * Con 10 intentos fallidos desde la misma conexión se bloquea por 15 minutos.
+ * Además, con 5 teléfonos equivocados para el MISMO número de pedido, ese pedido no se puede
+ * consultar por 15 minutos desde ninguna conexión (evita adivinar el teléfono con muchas IPs).
  */
 
 require_once RAIZ . '/app/modelos/pedidos.php';
@@ -22,7 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $telefono = mb_substr(trim(is_string($_POST['telefono'] ?? null) ? $_POST['telefono'] : ''), 0, 20);
     $ip = $_SERVER['REMOTE_ADDR'] ?? '';
 
-    if (intentos_bloqueado('seguimiento', $ip)) {
+    if (intentos_bloqueado('seguimiento', $ip) || intentos_bloqueada_clave('seguimiento', $numero)) {
         $error = 'Hiciste demasiados intentos. Espera ' . INTENTOS_MINUTOS_BLOQUEO . ' minutos e intenta de nuevo, o escríbenos por WhatsApp.';
     } else {
         $telefonoNormal = normalizar_telefono($telefono);

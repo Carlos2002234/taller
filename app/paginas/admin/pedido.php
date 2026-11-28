@@ -57,6 +57,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         });
         if ($accion === 'cancelar' && in_array($estadoAntes, ['pagado', 'en_preparacion'], true)) {
             avisar('info', 'Este pedido ya estaba pagado: recuerda devolverle el dinero al cliente.');
+            // Cancelar un pedido pagado = devolución de dinero pendiente: queda registrado y se avisa
+            registrar_auditoria('pedido.cancelar_pagado', ['pedido' => $pedido['numero_pedido'], 'total' => (int) $pedido['total'], 'motivo' => $motivo]);
+            alertar_seguridad('Se canceló un pedido YA PAGADO: ' . $pedido['numero_pedido'], [
+                'Total: ' . colones($pedido['total']) . ' (hay que devolverlo al cliente)',
+                'Motivo: ' . $motivo,
+            ]);
         }
     }
     redirigir($urlPedido);
@@ -106,6 +112,12 @@ $revision = ['pendiente' => 'Pendiente de revisión', 'aprobado' => 'Aprobado', 
                 <p class="mt-3 text-sm text-neutral-600">El cliente todavía no ha subido un comprobante. <strong>No se puede aprobar el pago sin comprobante.</strong></p>
             <?php else: ?>
                 <?php $urlArchivo = url('admin/comprobantes/' . $comprobante['id']); ?>
+                <?php $repetido = comprobante_repetido_en((int) $comprobante['id']); ?>
+                <?php if ($repetido): ?>
+                    <div class="mt-3"><?php componente('aviso', ['tipo' => 'error', 'mensaje' =>
+                        'Cuidado: este MISMO archivo ya se subió como comprobante en ' . implode(', ', array_column($repetido, 'numero_pedido'))
+                        . '. Un comprobante no puede pagar dos pedidos: verifica el ingreso en tu cuenta antes de aprobar.']); ?></div>
+                <?php endif; ?>
                 <div class="mt-4 overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50">
                     <?php if ($comprobante['mime'] === 'application/pdf'): ?>
                         <a href="<?= e($urlArchivo) ?>" target="_blank" rel="noopener" class="flex items-center justify-center gap-3 p-10 text-sm font-semibold text-rivera-rojo hover:underline">

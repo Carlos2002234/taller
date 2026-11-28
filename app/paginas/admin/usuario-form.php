@@ -60,6 +60,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$errores) {
         $nuevoId = usuario_guardar($id, $campo['nombre'], $campo['email'], $campo['rol'], $campo['activo'], $clave);
+        auditar_cambio_usuario($usuario, $nuevoId, $campo, $clave !== '');
+        if ($esYo && $clave !== '') {
+            renovar_huella_sesion($nuevoId);   // el dueño cambió su propia contraseña aquí: sigue adentro
+        }
         avisar('exito', $id ? 'Cambios guardados.' : 'Usuario creado. Compártele su correo y contraseña de forma privada.');
         redirigir('admin/usuarios/' . $nuevoId);
     }

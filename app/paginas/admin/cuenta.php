@@ -28,7 +28,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$errores) {
         usuario_cambiar_clave((int) $usuario['id'], $nueva);
-        regenerar_sesion();
+        // Esta sesión sigue abierta; las de otros navegadores (si las hubiera) se cierran
+        renovar_huella_sesion((int) $usuario['id']);
+        registrar_auditoria('cuenta.clave', [], $usuario);
+        alertar_seguridad('Se cambió la contraseña de ' . $usuario['nombre'], ['Las demás sesiones abiertas de este usuario se cerraron.']);
         avisar('exito', 'Tu contraseña se cambió.');
         redirigir('admin/cuenta');
     }

@@ -134,6 +134,7 @@ function guardar_comprobante(array $pedido, array $archivo): ?string
             $mime,
             (int) filesize($destino),
         ]);
+        $proofId = (int) $db->lastInsertId();
         $db->prepare("UPDATE orders SET estado = 'comprobante_enviado' WHERE id = ?")->execute([$actual['id']]);
         registrar_estado($db, (int) $actual['id'], 'pendiente_pago', 'comprobante_enviado', 'cliente', 'Comprobante subido desde la web');
         $db->commit();
@@ -144,5 +145,46 @@ function guardar_comprobante(array $pedido, array $archivo): ?string
         return 'No pudimos guardar el comprobante. Intenta de nuevo en un momento.';
     }
 
+    guardar_huella_comprobante($proofId, $destino);
     return null;
+}
+
+/**
+ * Guarda el SHA-256 del archivo para avisar al dueño si el mismo comprobante se usa en otro pedido.
+ * Va DESPUÉS de confirmar el pedido: si falla (ej. migración sin aplicar), el cliente no se entera.
+ */
+function guardar_huella_comprobante(int $proofId, string $archivo): void
+{
+    try {
+        $sha = hash_file('sha256', $archivo);
+        if ($proofId > 0 && is_string($sha)) {
+            db()->prepare('INSERT IGNORE INTO comprobantes_huellas (proof_id, sha256) VALUES (?, ?)')->execute([$proofId, $sha]);
+        }
+    } catch (Throwable $e) {
+        error_log('No se pudo guardar la huella del comprobante ' . $proofId . ': ' . $e->getMessage());
+    }
+}
+
+/**
+ * Otros pedidos donde se subió EXACTAMENTE el mismo archivo que este comprobante.
+ * Devuelve [['numero_pedido' => …, 'subido_en' => …], …] (vacío si no hay o si falta la tabla).
+ */
+function comprobante_repetido_en(int $proofId): array
+{
+    try {
+        $stmt = db()->prepare(
+            'SELECT DISTINCT o.numero_pedido, p.subido_en
+               FROM comprobantes_huellas h
+               JOIN comprobantes_huellas otra ON otra.sha256 = h.sha256 AND otra.proof_id <> h.proof_id
+               JOIN payment_proofs p ON p.id = otra.proof_id
+               JOIN orders o ON o.id = p.order_id
+               JOIN payment_proofs actual ON actual.id = h.proof_id
+              WHERE h.proof_id = ? AND p.order_id <> actual.order_id
+              ORDER BY p.subido_en DESC LIMIT 10'
+        );
+        $stmt->execute([$proofId]);
+        return $stmt->fetchAll();
+    } catch (Throwable $e) {
+        return [];
+    }
 }

@@ -23,6 +23,9 @@ $tipos = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'application/pdf' => 'pdf
 $mime = isset($tipos[$comprobante['mime']]) ? $comprobante['mime'] : 'application/octet-stream';
 $nombre = 'comprobante-' . strtolower($comprobante['numero_pedido']) . '.' . ($tipos[$mime] ?? 'bin');
 
+// Registro de acceso a un documento con datos personales y bancarios del cliente
+registrar_auditoria('comprobante.ver', ['comprobante_id' => $id, 'pedido' => $comprobante['numero_pedido']]);
+
 // La política de seguridad de las páginas puede impedir que el navegador muestre el PDF
 header_remove('Content-Security-Policy');
 header('Content-Type: ' . $mime);
