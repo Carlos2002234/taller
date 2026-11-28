@@ -14,7 +14,7 @@ $imagenCompartir = $meta['imagen'] ?? url('img/og-imagen.jpg');
 // (ya tiene el formulario) y las legales; tampoco en errores (404, formularios con errores).
 // Se prepara ANTES de enviar el HTML porque su formulario abre la sesión (token CSRF).
 $ventanaConsulta = '';
-$sinVentana = ['carrito', 'checkout', 'pedido-confirmado', 'mi-pedido', 'contacto', 'terminos', 'privacidad'];
+$sinVentana = ['carrito', 'checkout', 'pedido-confirmado', 'mi-pedido', 'contacto', 'terminos', 'privacidad', 'no-contar'];
 if (http_response_code() === 200 && !in_array(explode('/', ruta_actual())[0], $sinVentana, true)) {
     ob_start();
     componente('ventana-consulta');
@@ -77,6 +77,11 @@ if (http_response_code() === 200 && !$meta['noindex']) {
     <script src="<?= e(asset('js/app.js')) ?>" defer></script>
     <script src="<?= e(asset('js/carrito.js')) ?>" defer></script>
     <script src="<?= e(asset('js/movimiento.js')) ?>" defer></script>
+    <?php if ($tokenVisita !== ''): ?>
+        <!-- Contador de visitas propio: se envía solo si la página se ve de verdad (js/visitas.js) -->
+        <meta name="visita" content="<?= e($tokenVisita) ?>" data-url="<?= e(url('api/visita')) ?>">
+        <script src="<?= e(asset('js/visitas.js')) ?>" defer></script>
+    <?php endif; ?>
     <?php if ($clarityId = clarity_id()): ?>
         <!-- Microsoft Clarity (solo producción; ver clarity_id()) -->
         <script src="<?= e(asset('js/clarity.js')) ?>" data-clarity="<?= e($clarityId) ?>" async></script>

@@ -99,7 +99,7 @@ $zonas = zonas_admin_listar();
     <input type="hidden" name="accion" value="ajustes">
 
     <?php foreach (CONFIGURACION_CAMPOS as $seccion => $campos): ?>
-        <fieldset class="tarjeta-clara p-5 sm:p-6" <?= $seccion === 'Monitoreo' ? 'id="monitoreo"' : '' ?>>
+        <fieldset class="tarjeta-clara p-5 sm:p-6" <?= ['Monitoreo' => 'id="monitoreo"', 'Estadísticas de visitas' => 'id="visitas"'][$seccion] ?? '' ?>>
             <legend class="sr-only"><?= e($seccion) ?></legend>
             <h2 class="text-lg"><?= e($seccion) ?></h2>
             <div class="mt-4 grid gap-4 sm:grid-cols-2">
@@ -127,11 +127,14 @@ $zonas = zonas_admin_listar();
                                     <label class="ml-2 inline-flex items-center gap-1.5"><input type="checkbox" name="quitar_<?= e($clave) ?>" class="h-3.5 w-3.5 accent-rivera-rojo"> Quitarla</label>
                                 </p>
                             <?php endif; ?>
+                        <?php elseif ($tipo === 'ips'): ?>
+                            <textarea id="<?= e($clave) ?>" name="<?= e($clave) ?>" rows="3" maxlength="500" class="campo-claro font-mono text-sm"
+                                      spellcheck="false" placeholder="Ej. 201.200.10.5"><?= e($valores[$clave]) ?></textarea>
                         <?php elseif ($tipo === 'largo'): ?>
                             <textarea id="<?= e($clave) ?>" name="<?= e($clave) ?>" rows="2" maxlength="500" class="campo-claro"><?= e($valores[$clave]) ?></textarea>
                         <?php else: ?>
                             <input id="<?= e($clave) ?>" name="<?= e($clave) ?>" class="campo-claro"
-                                   type="<?= ['url' => 'url', 'correo' => 'email', 'telefono' => 'tel'][$tipo] ?? 'text' ?>"
+                                   type="<?= ['url' => 'url', 'correo' => 'email', 'telefono' => 'tel', 'fecha' => 'date'][$tipo] ?? 'text' ?>"
                                    <?= in_array($tipo, ['telefono', 'entero'], true) ? 'inputmode="numeric"' : '' ?>
                                    value="<?= e($clave === 'whatsapp' && strlen($valores[$clave]) === 11 ? normalizar_telefono($valores[$clave]) : $valores[$clave]) ?>">
                         <?php endif; ?>

@@ -27,6 +27,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $error = iniciar_sesion_admin($email, $clave, $_SERVER['REMOTE_ADDR'] ?? '');
     if ($error === null) {
+        // Este navegador es del dueño o del equipo: sus visitas a la tienda no se cuentan nunca más,
+        // aunque luego cierre sesión (cookie técnica "no contar", ver app/modelos/visitas.php)
+        require_once RAIZ . '/app/modelos/visitas.php';
+        marcar_no_contar();
         redirigir($volver);
     }
     http_response_code(422);

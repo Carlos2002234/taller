@@ -55,6 +55,8 @@ function rutas(): array
         'mi-pedido'          => ['mi-pedido', false, 'html'],
         'mi-pedido/{numero}' => ['pedido-detalle', false, 'html'],
         'api/carrito'        => ['api-carrito', false, 'json'],
+        'api/visita'         => ['api-visita', false, 'json'],
+        'no-contar/{firma}'  => ['no-contar', false, 'html'],
         'sitemap.xml'        => ['sitemap', false, 'archivo'],
         'robots.txt'         => ['robots', false, 'archivo'],
 
@@ -222,6 +224,7 @@ function mostrar_pagina(string $pagina, int $codigo = 200, array $parametros = [
         'layout'      => 'layout',   // 'admin/layout' para el panel
         'datos'       => [],         // datos estructurados para Google (JSON-LD)
         'portada'     => false,      // true: encabezado transparente sobre una foto a pantalla completa
+        'sin_visita'  => false,      // true: esta página no cuenta en Visitas (ej. /no-contar)
     ];
 
     // Se fija antes de ejecutar la página para que ella pueda cambiarlo (ej. 422 en formularios con errores)
@@ -241,10 +244,14 @@ function mostrar_pagina(string $pagina, int $codigo = 200, array $parametros = [
     }
     $contenido = ob_get_clean();
 
-    // Visitas: solo páginas públicas que se mostraron bien (no el panel, ni 404, ni formularios con errores)
-    if ($meta['layout'] === 'layout' && http_response_code() === 200 && !in_array($pagina, ['404', 'estilos', 'instalacion'], true)) {
+    // Visitas: solo páginas públicas que se mostraron bien (no el panel, ni 404, ni formularios con errores).
+    // Aquí no se registra nada: el layout pone un token firmado y js/visitas.js lo envía cuando la página
+    // se vio de verdad (así no cuentan robots ni escáneres que no ejecutan JavaScript).
+    $tokenVisita = '';
+    if ($meta['layout'] === 'layout' && http_response_code() === 200 && empty($meta['sin_visita'])
+        && !in_array($pagina, ['404', 'estilos', 'instalacion'], true)) {
         require_once RAIZ . '/app/modelos/visitas.php';
-        registrar_visita(ruta_actual());
+        $tokenVisita = token_visita(ruta_actual());
     }
 
     require RAIZ . '/app/vistas/' . $meta['layout'] . '.php';
