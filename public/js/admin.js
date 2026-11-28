@@ -10,6 +10,77 @@
     if (mensaje && !window.confirm(mensaje)) evento.preventDefault();
   });
 
+  // Eliminar consultas (solo el dueño): ventana propia en lugar de confirm() del navegador.
+  // Al aceptar se agrega confirmado=1; sin JavaScript el servidor muestra su propio paso de confirmación.
+  var ventana = document.getElementById('confirmar-eliminar');
+  var textoConsultas = function (n) { return n === 1 ? '1 consulta' : n + ' consultas'; };
+  if (ventana && typeof ventana.showModal === 'function') {
+    var formularioPendiente = null;
+    var titulo = ventana.querySelector('[data-confirmar-titulo]');
+
+    document.querySelectorAll('form[data-eliminar-consultas]').forEach(function (formulario) {
+      formulario.addEventListener('submit', function (evento) {
+        var n = formulario.querySelectorAll('input[name="ids[]"][type=hidden]').length
+          + document.querySelectorAll('input[name="ids[]"][form="' + formulario.id + '"]:checked').length;
+        evento.preventDefault();
+        if (n === 0) return;
+        formularioPendiente = formulario;
+        titulo.textContent = '¿Eliminar ' + textoConsultas(n) + '? No se puede deshacer.';
+        ventana.showModal();
+      });
+    });
+
+    ventana.querySelector('[data-confirmar-cancelar]').addEventListener('click', function () { ventana.close(); });
+    ventana.querySelector('[data-confirmar-aceptar]').addEventListener('click', function (evento) {
+      if (!formularioPendiente) return;
+      var confirmado = document.createElement('input');
+      confirmado.type = 'hidden';
+      confirmado.name = 'confirmado';
+      confirmado.value = '1';
+      formularioPendiente.appendChild(confirmado);
+      evento.currentTarget.disabled = true;
+      evento.currentTarget.textContent = 'Eliminando…';
+      formularioPendiente.submit();
+    });
+    // Clic en el fondo oscuro = cancelar
+    ventana.addEventListener('click', function (evento) { if (evento.target === ventana) ventana.close(); });
+    // Al cerrar, el foco vuelve al botón que la abrió (lo hace el navegador con showModal)
+    ventana.addEventListener('close', function () { formularioPendiente = null; });
+  }
+
+  // Lista de consultas: "Seleccionar todas", conteo y botón activo solo con algo marcado
+  var formEliminar = document.getElementById('form-eliminar');
+  if (formEliminar) {
+    var casillas = Array.prototype.slice.call(document.querySelectorAll('[data-consulta-casilla]'));
+    var todas = document.querySelector('[data-seleccionar-todas]');
+    var casillaTodas = todas ? todas.querySelector('input') : null;
+    var textoSeleccion = document.querySelector('[data-seleccion-texto]');
+    var botonEliminar = document.querySelector('[data-eliminar-boton]');
+    var actualizar = function () {
+      var marcadas = casillas.filter(function (c) { return c.checked; }).length;
+      if (botonEliminar) botonEliminar.disabled = marcadas === 0;
+      if (textoSeleccion) {
+        textoSeleccion.textContent = marcadas === 0 ? 'Marca las consultas que quieras eliminar.'
+          : (marcadas === 1 ? '1 seleccionada' : marcadas + ' seleccionadas');
+      }
+      if (casillaTodas) {
+        casillaTodas.checked = marcadas > 0 && marcadas === casillas.length;
+        casillaTodas.indeterminate = marcadas > 0 && marcadas < casillas.length;
+      }
+    };
+    if (todas && casillaTodas) {
+      todas.classList.remove('hidden');
+      todas.classList.add('flex');
+      casillaTodas.removeAttribute('form'); // no se envía: solo marca o desmarca las demás
+      casillaTodas.addEventListener('change', function () {
+        casillas.forEach(function (c) { c.checked = casillaTodas.checked; });
+        actualizar();
+      });
+    }
+    casillas.forEach(function (c) { c.addEventListener('change', actualizar); });
+    actualizar();
+  }
+
   // Fotos: mostrar cuántas se eligieron y avisar si alguna pesa más de 10 MB o sobran
   document.querySelectorAll('[data-fotos]').forEach(function (bloque) {
     var campo = bloque.querySelector('input[type=file]');

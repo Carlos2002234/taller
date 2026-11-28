@@ -157,7 +157,42 @@ function actualizar_consulta(int $id, string $estado, string $notas, int $usuari
         ->execute([$estado, $notas !== '' ? $notas : null, $usuarioId, $id]);
 }
 
-function borrar_consulta(int $id): void
+/**
+ * Elimina definitivamente las consultas indicadas (solo el dueño; lo revisa la página).
+ * Ninguna otra tabla apunta a `consultas` (las notas del CRM van por teléfono), así que no quedan huérfanos.
+ * Devuelve cuántas se eliminaron de verdad.
+ */
+function eliminar_consultas(array $ids): int
 {
-    db()->prepare('DELETE FROM consultas WHERE id = ?')->execute([$id]);
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn (int $id) => $id > 0)));
+    if (!$ids) {
+        return 0;
+    }
+    $marcas = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = db()->prepare("DELETE FROM consultas WHERE id IN ($marcas)");
+    $stmt->execute($ids);
+    return $stmt->rowCount();
+}
+
+/**
+ * Consultas (id, nombre, teléfono) para mostrar en el paso de confirmación.
+ */
+function consultas_por_ids(array $ids): array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn (int $id) => $id > 0)));
+    if (!$ids) {
+        return [];
+    }
+    $marcas = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = db()->prepare("SELECT id, nombre, telefono, creado_en FROM consultas WHERE id IN ($marcas) ORDER BY creado_en DESC, id DESC");
+    $stmt->execute($ids);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Texto con singular/plural: "1 consulta" / "3 consultas".
+ */
+function n_consultas(int $n): string
+{
+    return $n . ($n === 1 ? ' consulta' : ' consultas');
 }
