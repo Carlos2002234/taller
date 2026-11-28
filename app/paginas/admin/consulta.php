@@ -1,7 +1,7 @@
 <?php
 /**
  * Detalle de una consulta: datos del cliente, botones para contactarlo, estado y notas internas.
- * Recibe $parametros['id']. Dueño y empleado la atienden; solo el dueño la borra.
+ * Recibe $parametros['id']. Dueño y empleado la atienden; solo el dueño la elimina (el POST va a admin/consultas).
  */
 
 require_once RAIZ . '/app/modelos/consultas.php';
@@ -18,15 +18,6 @@ $urlConsulta = 'admin/consultas/' . $id;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verificar_csrf();
     $accion = is_string($_POST['accion'] ?? null) ? $_POST['accion'] : '';
-
-    if ($accion === 'borrar') {
-        if (!es_duenio($usuario)) {
-            prohibido();
-        }
-        borrar_consulta($id);
-        avisar('exito', 'Consulta borrada.');
-        redirigir('admin/consultas');
-    }
 
     if ($accion === 'guardar') {
         $estado = is_string($_POST['estado'] ?? null) && isset(CONSULTA_ESTADOS[$_POST['estado']]) ? $_POST['estado'] : $consulta['estado'];
@@ -127,14 +118,15 @@ $origen = array_filter([$consulta['utm_source'], $consulta['utm_medium'], $consu
         </section>
 
         <?php if (es_duenio($usuario)): ?>
-            <form method="post" action="<?= e(url($urlConsulta)) ?>" class="tarjeta-clara p-5"
-                  data-confirmar="¿Borrar esta consulta? No se puede deshacer.">
+            <form method="post" action="<?= e(url('admin/consultas')) ?>" class="tarjeta-clara p-5" data-eliminar-consultas>
                 <?= csrf_campo() ?>
-                <input type="hidden" name="accion" value="borrar">
-                <h2 class="text-base">Borrar</h2>
-                <p class="mt-1 text-sm text-neutral-600">Por ejemplo, si es spam o el cliente pidió que borren sus datos.</p>
-                <button type="submit" class="btn-claro btn-pequeno mt-3 bg-white text-rivera-rojo hover:border-rivera-rojo">Borrar consulta</button>
+                <input type="hidden" name="accion" value="eliminar">
+                <input type="hidden" name="ids[]" value="<?= (int) $consulta['id'] ?>">
+                <h2 class="text-base">Eliminar</h2>
+                <p class="mt-1 text-sm text-neutral-600">Por ejemplo, si es spam o el cliente pidió que borren sus datos. No se puede deshacer.</p>
+                <button type="submit" class="btn-claro btn-pequeno mt-3 bg-white text-rivera-rojo hover:border-rivera-rojo">Eliminar consulta</button>
             </form>
         <?php endif; ?>
     </aside>
 </div>
+<?php if (es_duenio($usuario)) { componente('confirmar-eliminar'); } ?>
