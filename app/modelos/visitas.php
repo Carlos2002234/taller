@@ -17,6 +17,7 @@
  * - "visitante" = hash(sal del día + IP + navegador). La sal cambia cada día y la anterior se
  *   descarta, así que el código no sirve para seguir a alguien de un día a otro.
  * - La cookie "no contar" solo existe en los navegadores del dueño y del equipo (técnica, no rastrea).
+ * - Zona aproximada (país, provincia, ciudad) tomada de las cabeceras de Cloudflare, nunca la IP ni coordenadas.
  */
 
 declare(strict_types=1);
@@ -123,8 +124,15 @@ function registrar_visita_beacon(string $token): string
             return 'limite';
         }
 
-        db()->prepare('INSERT INTO visitas (fecha, ruta, visitante, entrada, origen, dispositivo) VALUES (CURDATE(), ?, ?, ?, ?, ?)')
-            ->execute([$ruta, $visitante, $origen !== null ? 1 : 0, $origen, tipo_dispositivo($agente)]);
+        $valores = [$ruta, $visitante, $origen !== null ? 1 : 0, $origen, tipo_dispositivo($agente)];
+        if (visitas_asegurar_esquema()) {
+            $zona = zona_visitante();
+            db()->prepare('INSERT INTO visitas (fecha, ruta, visitante, entrada, origen, dispositivo, pais, region, ciudad) VALUES (CURDATE(), ?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([...$valores, $zona['pais'], $zona['region'], $zona['ciudad']]);
+        } else {
+            db()->prepare('INSERT INTO visitas (fecha, ruta, visitante, entrada, origen, dispositivo) VALUES (CURDATE(), ?, ?, ?, ?, ?)')
+                ->execute($valores);
+        }
 
         // La fecha de corte del contador nuevo se fija sola con la primera vista registrada
         if (ajuste('visitas_desde') === '') {
@@ -421,6 +429,157 @@ function tipo_dispositivo(string $agente): string
 }
 
 // ---------------------------------------------------------------------
+// Zona aproximada (país, provincia, ciudad) desde Cloudflare
+// ---------------------------------------------------------------------
+
+// Versión del esquema de la tabla visitas. 2 = columnas pais, region, ciudad (2026-11-28).
+const VISITAS_ESQUEMA = '2';
+
+// Provincias de Costa Rica: código ISO 3166-2 (cf-region-code) y nombre sin tildes (cf-region) → nombre en español
+const VISITAS_PROVINCIAS_CR = [
+    'SJ' => 'San José', 'A' => 'Alajuela', 'C' => 'Cartago', 'H' => 'Heredia',
+    'G' => 'Guanacaste', 'P' => 'Puntarenas', 'L' => 'Limón',
+];
+
+// Frase de la política de privacidad de fábrica (seed.sql) y su versión que menciona la zona aproximada.
+// Solo se reemplaza si el texto guardado la tiene tal cual (no se toca un texto que el dueño haya cambiado).
+const VISITAS_PRIVACIDAD_ANTES = 'Contamos las visitas a la página de forma anónima (sin cookies y sin guardar datos que te identifiquen) para saber qué secciones se usan más.';
+const VISITAS_PRIVACIDAD_AHORA = 'Contamos las visitas a la página de forma anónima (sin cookies y sin guardar datos que te identifiquen) para saber qué secciones se usan más. De cada visita guardamos solo la zona aproximada desde la que se conecta (país, provincia y ciudad, según la red), nunca tu dirección IP ni tu ubicación exacta.';
+
+/**
+ * Migración automática (igual que los ajustes que se crean solos): agrega a "visitas" las columnas
+ * de zona si faltan, sin tocar los datos. Corre una sola vez (queda marcada en settings.visitas_esquema).
+ * Devuelve false si no se pudo (ej. el usuario de la base no tiene permiso de ALTER): el contador
+ * sigue funcionando sin zona. SQL equivalente: database/migraciones/2026-11-28-visitas-zona.sql.
+ */
+function visitas_asegurar_esquema(): bool
+{
+    static $listo = null;
+    if ($listo !== null) {
+        return $listo;
+    }
+    if (ajuste('visitas_esquema') >= VISITAS_ESQUEMA) {
+        return $listo = true;
+    }
+    try {
+        $stmt = db()->prepare("SELECT COUNT(*) FROM information_schema.columns
+                                WHERE table_schema = DATABASE() AND table_name = 'visitas' AND column_name IN ('pais', 'region', 'ciudad')");
+        $stmt->execute();
+        if ((int) $stmt->fetchColumn() < 3) {
+            db()->exec("ALTER TABLE visitas
+                ADD COLUMN pais   CHAR(2) NULL     COMMENT 'País (código ISO, CF-IPCountry); NULL = desconocido',
+                ADD COLUMN region VARCHAR(80) NULL COMMENT 'Provincia o región aproximada (cf-region)',
+                ADD COLUMN ciudad VARCHAR(80) NULL COMMENT 'Ciudad aproximada (cf-ipcity)',
+                ADD KEY idx_visitas_pais (fecha, pais)");
+        }
+        // La política de privacidad de fábrica pasa a mencionar la zona aproximada
+        db()->prepare("UPDATE settings SET valor = REPLACE(valor, ?, ?) WHERE clave = 'privacidad_texto' AND INSTR(valor, ?) > 0 AND INSTR(valor, ?) = 0")
+            ->execute([VISITAS_PRIVACIDAD_ANTES, VISITAS_PRIVACIDAD_AHORA, VISITAS_PRIVACIDAD_ANTES, VISITAS_PRIVACIDAD_AHORA]);
+        db()->prepare("INSERT INTO settings (clave, valor) VALUES ('visitas_esquema', ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor)")
+            ->execute([VISITAS_ESQUEMA]);
+        return $listo = true;
+    } catch (Throwable $e) {
+        // Otra petición pudo agregar las columnas al mismo tiempo: si ya están, todo bien
+        try {
+            db()->query('SELECT pais, region, ciudad FROM visitas LIMIT 0');
+            return $listo = true;
+        } catch (Throwable) {
+            error_log('No se pudieron agregar las columnas de zona a visitas: ' . $e->getMessage());
+            return $listo = false;
+        }
+    }
+}
+
+/**
+ * Zona aproximada del visitante según Cloudflare. Nunca la IP ni coordenadas.
+ * - CF-IPCountry: siempre viene detrás de Cloudflare (XX = desconocido y T1 = red Tor: se guardan como desconocido).
+ * - cf-region, cf-region-code y cf-ipcity: solo si en Cloudflare está activo
+ *   «Rules → Transform Rules → Managed Transforms → Add visitor location headers».
+ * Solo se cree a estas cabeceras si la petición llegó desde la propia máquina (Cloudflare Tunnel → Caddy),
+ * igual que CF-Connecting-IP, para que nadie las invente conectándose directo.
+ * Devuelve ['pais' => 'CR'|null, 'region' => 'Heredia'|null, 'ciudad' => 'San Pablo'|null].
+ */
+function zona_visitante(): array
+{
+    $zona = ['pais' => null, 'region' => null, 'ciudad' => null];
+    if (!ip_es_local((string) ($_SERVER['REMOTE_ADDR'] ?? ''))) {
+        return $zona;
+    }
+    $pais = strtoupper((string) cabecera_zona('HTTP_CF_IPCOUNTRY', 2));
+    if (!preg_match('/^[A-Z]{2}$/', $pais) || $pais === 'XX') {
+        return $zona;   // sin país no se guarda nada más
+    }
+    $zona['pais'] = $pais;
+
+    $region = cabecera_zona('HTTP_CF_REGION', 80);
+    $codigo = strtoupper((string) cabecera_zona('HTTP_CF_REGION_CODE', 10));
+    if ($pais === 'CR') {
+        // Nombres en español con tildes: primero por código, luego por nombre ("San Jose", "Provincia de Limon")
+        $zona['region'] = VISITAS_PROVINCIAS_CR[$codigo] ?? provincia_cr($region) ?? $region;
+    } else {
+        $zona['region'] = $region;
+    }
+    $zona['ciudad'] = cabecera_zona('HTTP_CF_IPCITY', 80);
+    return $zona;
+}
+
+/**
+ * Valor limpio de una cabecera de zona (texto UTF-8 sin caracteres de control) o null si viene vacía.
+ */
+function cabecera_zona(string $clave, int $largo): ?string
+{
+    $valor = $_SERVER[$clave] ?? '';
+    if (!is_string($valor) || $valor === '') {
+        return null;
+    }
+    if (!mb_check_encoding($valor, 'UTF-8')) {
+        $valor = mb_convert_encoding($valor, 'UTF-8', 'ISO-8859-1');
+    }
+    $valor = trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $valor));
+    return $valor === '' ? null : mb_substr($valor, 0, $largo);
+}
+
+/**
+ * Nombre en español de una provincia de Costa Rica a partir del nombre que manda Cloudflare
+ * ("San Jose", "San José Province", "Provincia de Limon"…). null si no la reconoce.
+ */
+function provincia_cr(?string $nombre): ?string
+{
+    if ($nombre === null) {
+        return null;
+    }
+    $simple = strtolower(strtr($nombre, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'Á' => 'a', 'É' => 'e', 'Í' => 'i', 'Ó' => 'o', 'Ú' => 'u']));
+    $simple = trim((string) preg_replace('/\b(provincia de|province|provincia)\b/', '', $simple));
+    foreach (VISITAS_PROVINCIAS_CR as $provincia) {
+        if ($simple === strtolower(strtr($provincia, ['é' => 'e', 'ó' => 'o']))) {
+            return $provincia;
+        }
+    }
+    return null;
+}
+
+/**
+ * Nombre del país en español a partir del código ISO ("CR" → "Costa Rica").
+ */
+function nombre_pais(?string $codigo): string
+{
+    if ($codigo === null || $codigo === '') {
+        return 'Desconocido';
+    }
+    if (class_exists('Locale')) {
+        $nombre = Locale::getDisplayRegion('-' . $codigo, 'es');
+        if ($nombre !== '' && $nombre !== $codigo) {
+            return $nombre;
+        }
+    }
+    $nombres = [
+        'CR' => 'Costa Rica', 'US' => 'Estados Unidos', 'NI' => 'Nicaragua', 'PA' => 'Panamá', 'MX' => 'México',
+        'CO' => 'Colombia', 'ES' => 'España', 'CA' => 'Canadá', 'GT' => 'Guatemala', 'HN' => 'Honduras', 'SV' => 'El Salvador',
+    ];
+    return $nombres[$codigo] ?? $codigo;
+}
+
+// ---------------------------------------------------------------------
 // Reporte
 // ---------------------------------------------------------------------
 
@@ -555,4 +714,52 @@ function nombre_pagina_visita(string $ruta): string
         return 'Seguimiento de un pedido';
     }
     return '/' . $ruta;
+}
+
+/**
+ * Visitantes por zona en el periodo: $nivel = 'pais', 'region' o 'ciudad'.
+ * Cuenta personas distintas por día (igual que "Visitantes"). Las visitas sin ese dato (anteriores a esta
+ * función, sin cabeceras de Cloudflare o sin la opción de ubicación activa) se juntan en una fila
+ * con el campo en null = "Desconocido", que va al final de la lista.
+ */
+function visitas_por_zona(string $nivel, string $inicioMes, string $desde = '', int $limite = 8): array
+{
+    // Las visitas sin el dato se juntan en una sola fila (null): en la subconsulta se anula también lo de arriba
+    $columnas = [
+        'pais'   => 'pais AS z_pais, NULL AS z_region, NULL AS z_ciudad',
+        'region' => 'IF(region IS NULL, NULL, pais) AS z_pais, region AS z_region, NULL AS z_ciudad',
+        'ciudad' => 'IF(ciudad IS NULL, NULL, pais) AS z_pais, IF(ciudad IS NULL, NULL, region) AS z_region, ciudad AS z_ciudad',
+    ][$nivel] ?? throw new InvalidArgumentException('Nivel de zona inválido');
+    $stmt = db()->prepare(
+        "SELECT z_pais AS pais, z_region AS region, z_ciudad AS ciudad, COUNT(DISTINCT fecha, visitante) AS visitantes
+           FROM (SELECT fecha, visitante, {$columnas}
+                   FROM visitas
+                  WHERE fecha >= ? AND fecha < (? + INTERVAL 1 MONTH)) AS z
+          GROUP BY z_pais, z_region, z_ciudad
+          ORDER BY (z_pais IS NULL), visitantes DESC
+          LIMIT " . $limite
+    );
+    $stmt->execute([max($inicioMes, $desde), $inicioMes]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Nombre legible de una fila de visitas_por_zona(). Fuera de Costa Rica se agrega el país.
+ */
+function nombre_zona(array $fila, string $nivel): string
+{
+    $lugar = match ($nivel) {
+        'pais'   => $fila['pais'],
+        'region' => $fila['region'],
+        // "San Pablo, Heredia"; si la ciudad se llama igual que la provincia, solo "Heredia"
+        'ciudad' => $fila['ciudad'] === null ? null
+            : $fila['ciudad'] . ($fila['region'] && $fila['region'] !== $fila['ciudad'] ? ', ' . $fila['region'] : ''),
+    };
+    if ($lugar === null) {
+        return 'Desconocido';
+    }
+    if ($nivel === 'pais') {
+        return nombre_pais($lugar);
+    }
+    return $fila['pais'] && $fila['pais'] !== 'CR' ? $lugar . ' (' . nombre_pais($fila['pais']) . ')' : $lugar;
 }

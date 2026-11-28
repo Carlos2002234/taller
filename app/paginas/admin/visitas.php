@@ -47,6 +47,16 @@ $origenes = visitas_por_origen($inicioMes, $corte);
 $paginas = visitas_paginas_top($inicioMes, $corte);
 $productos = visitas_productos_top($inicioMes, $corte);
 $pedidos = pedidos_creados_mes($inicioMes, $corte);
+// Zonas (país, provincia, ciudad): la migración de columnas corre sola la primera vez
+$hayZonas = visitas_asegurar_esquema();
+$zonas = [];
+if ($hayZonas) {
+    foreach (['pais', 'region', 'ciudad'] as $nivel) {
+        $zonas[$nivel] = visitas_por_zona($nivel, $inicioMes, $corte);
+    }
+}
+// ¿Falta activar en Cloudflare las cabeceras de ubicación? (hay visitas, pero ninguna con provincia)
+$sinRegion = $hayZonas && !array_filter(array_column($zonas['region'], 'region'));
 $clarityId = (string) config('clarity.id', '');
 
 $maxDia = max([0, ...array_column($dias, 'visitantes')]);
@@ -218,6 +228,54 @@ $diaCorto = fn (string $fecha): string => (int) substr($fecha, 8, 2) . ' ' . sub
         </div>
     </section>
 </div>
+
+<!-- De dónde te visitan: zona aproximada según Cloudflare (sin IP) -->
+<section class="tarjeta-clara mt-5 p-5 sm:p-6" aria-labelledby="titulo-zonas">
+    <h2 id="titulo-zonas" class="text-lg">De dónde te visitan</h2>
+    <p class="mt-1 text-sm text-neutral-600">Visitantes por zona aproximada, según la red desde la que se conectan (no es la ubicación exacta).</p>
+    <?php if (!$hayZonas): ?>
+        <p class="mt-5 text-sm text-neutral-600">No se pudo preparar la base de datos para guardar las zonas. Revisa el registro de errores o aplica
+            <code>database/migraciones/2026-11-28-visitas-zona.sql</code>.</p>
+    <?php else: ?>
+        <?php if ($sinRegion): ?>
+            <!-- Mientras no estén activas las cabeceras de ubicación, solo llega el país -->
+            <div class="mt-4 rounded-lg border border-neutral-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <p><strong>Para ver provincias y ciudades</strong> falta activar una opción gratuita en Cloudflare (el país ya llega solo):</p>
+                <ol class="mt-2 list-decimal space-y-1 pl-5">
+                    <li>Entra a <a href="https://dash.cloudflare.com" target="_blank" rel="noopener" class="font-semibold underline">dash.cloudflare.com</a> y abre el dominio de la tienda.</li>
+                    <li>Ve a <strong>Rules → Transform Rules</strong> (en algunas cuentas: <strong>Rules → Settings</strong>) y abre <strong>Managed Transforms</strong>.</li>
+                    <li>En «HTTP request headers», activa <strong>Add visitor location headers</strong>.</li>
+                </ol>
+                <p class="mt-2">Desde ese momento las visitas nuevas traerán provincia y ciudad. Las anteriores quedan como «Desconocido».</p>
+            </div>
+        <?php endif; ?>
+        <div class="mt-5 grid gap-6 md:grid-cols-3">
+            <?php foreach (['pais' => 'Países', 'region' => 'Provincias', 'ciudad' => 'Ciudades'] as $nivel => $tituloZona): ?>
+                <?php $maxZona = max([0, ...array_map('intval', array_column($zonas[$nivel], 'visitantes'))]); ?>
+                <div>
+                    <h3 class="text-xs font-semibold uppercase tracking-wide text-neutral-600"><?= e($tituloZona) ?></h3>
+                    <ul class="mt-3 space-y-3">
+                        <?php foreach ($zonas[$nivel] as $z): ?>
+                            <?php $nombre = nombre_zona($z, $nivel); $cantidad = (int) $z['visitantes']; ?>
+                            <li title="<?= e($nombre . ': ' . $cantidad) ?>">
+                                <div class="flex items-baseline justify-between gap-3 text-sm">
+                                    <span class="min-w-0 truncate <?= $nombre === 'Desconocido' ? 'text-neutral-500' : 'font-semibold' ?>"><?= e($nombre) ?></span>
+                                    <span class="shrink-0 text-neutral-700"><span class="font-semibold text-rivera-negro tabular-nums"><?= $cantidad ?></span>
+                                        · <?= $porcentaje($cantidad, (int) $resumen['visitantes']) ?></span>
+                                </div>
+                                <div class="mt-1 h-2" aria-hidden="true">
+                                    <div class="h-2 rounded-r <?= $nombre === 'Desconocido' ? 'bg-neutral-300' : 'bg-dato' ?> <?= clase_ancho_barra((float) $cantidad, (float) $maxZona) ?>"></div>
+                                </div>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                </div>
+            <?php endforeach; ?>
+        </div>
+        <p class="mt-4 text-xs text-neutral-500">«Desconocido» = visitas de antes de esta función o sin datos de ubicación. Celulares con datos móviles
+            pueden aparecer en la ciudad de la central de su compañía (por ejemplo, San José), no donde está la persona.</p>
+    <?php endif; ?>
+</section>
 <?php endif; ?>
 
 <!-- Este dispositivo y comparación con Clarity -->
@@ -276,7 +334,7 @@ $diaCorto = fn (string $fecha): string => (int) substr($fecha, 8, 2) . ' ' . sub
 </div>
 
 <p class="mt-4 text-xs text-neutral-500">
-    Las visitas son anónimas: no se guarda la IP ni datos personales, y no se usan cookies de rastreo. Solo cuenta una página cuando
+    Las visitas son anónimas: no se guarda la IP ni datos personales (de la zona solo país, provincia y ciudad aproximados), y no se usan cookies de rastreo. Solo cuenta una página cuando
     alguien la abre en un navegador y la mira unos segundos (o la toca); no cuentan robots, escáneres, pruebas automáticas,
     tus dispositivos marcados ni quien tiene sesión en el panel. Se guardan unos 13 meses.
 </p>

@@ -61,3 +61,36 @@ reporte personas por día: no darán igual, pero deben ser parecidos.
 Un robot que ejecute JavaScript en un Chrome real, con agente y versión coherentes y sin
 `navigator.webdriver`, todavía podría contar. Es raro y caro para un escáner; si pasa, se nota como
 picos de visitas de una página sin interacción.
+
+## De dónde te visitan (zona aproximada, 28 de noviembre de 2026)
+Admin → Visitas → «De dónde te visitan»: top de países, provincias y ciudades del mes, en
+visitantes (personas distintas por día) con barra y porcentaje sobre el total de visitantes.
+
+- **Origen del dato:** cabeceras que agrega Cloudflare a cada petición (también al beacon
+  `POST /api/visita`): `CF-IPCountry` (siempre; `XX` = desconocido, `T1` = Tor) y, si está activo
+  «Add visitor location headers», `cf-region`, `cf-region-code` y `cf-ipcity`. Solo se creen si la
+  petición llegó desde la propia máquina (Tunnel → Caddy), igual que `CF-Connecting-IP`.
+- **Costa Rica:** la provincia se guarda en español con tildes (San José, Alajuela, Cartago, Heredia,
+  Guanacaste, Puntarenas, Limón) a partir de `cf-region-code` (ISO 3166-2: SJ, A, C, H, G, P, L) o
+  del nombre. Otros países: el nombre tal cual y el país entre paréntesis.
+- **Privacidad:** se guarda solo país (código ISO), provincia y ciudad aproximados. Nunca la IP ni
+  latitud/longitud (`cf-iplatitude`/`cf-iplongitude` se ignoran). El reporte es agregado.
+- **Sin cabeceras** (local, datos anteriores, opción apagada): «Desconocido».
+- **Precisión:** es geolocalización por IP. Con datos móviles es común que salga la ciudad de la
+  central de la compañía (San José) en vez de la real.
+
+### Activar provincias y ciudades en Cloudflare (gratis)
+1. dash.cloudflare.com → abrir el dominio de la tienda.
+2. **Rules → Transform Rules** (en el panel nuevo: **Rules → Settings**) → **Managed Transforms**.
+3. En «HTTP request headers», activar **Add visitor location headers**.
+Mientras no esté activo, el reporte muestra estos mismos pasos.
+
+### Migración (automática)
+`visitas_asegurar_esquema()` agrega `pais`, `region`, `ciudad` e `idx_visitas_pais` a la tabla la
+primera vez que se registra una visita o se abre Admin → Visitas, sin tocar datos, y marca
+`settings.visitas_esquema = '2'`. De paso agrega a la política de privacidad la frase sobre la zona
+aproximada, solo si el texto todavía tiene la frase de fábrica sobre las visitas. Si el usuario de
+la base no tuviera permiso de ALTER, el contador sigue sin zona y el reporte avisa; el SQL manual
+está en `database/migraciones/2026-11-28-visitas-zona.sql`.
+
+Prueba local (simula Cloudflare): ver `tests/visitas-zona.sh`.
