@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 /**
  * Campos editables agrupados por sección: clave => [etiqueta, tipo, ayuda]
- * tipo: texto | telefono | iban | url | entero | prefijo | correo | largo | horario | secreto
+ * tipo: texto | telefono | iban | url | entero | prefijo | correo | largo | horario | secreto | fecha | ips
  * secreto: clave de un servicio externo; nunca se muestra (solo sus últimos 4 caracteres) y vacío = no cambiar.
  */
 const CONFIGURACION_CAMPOS = [
@@ -47,6 +47,10 @@ const CONFIGURACION_CAMPOS = [
     'Monitoreo' => [
         'uptimerobot_api_key' => ['Clave de UptimeRobot (solo lectura)', 'secreto', 'UptimeRobot → Integrations & API → Read-only API key (empieza con «ur»). Se usa en Admin → Monitoreo.'],
         'clarity_api_token'   => ['Token de Microsoft Clarity (Data Export)', 'secreto', 'Clarity → Settings → Data Export → Generate new API token. Muestra sesiones y personas de los últimos 3 días en Monitoreo.'],
+    ],
+    'Estadísticas de visitas' => [
+        'visitas_desde'         => ['Contar visitas desde', 'fecha', 'Fecha en que empezó el contador nuevo (solo personas reales). Admin → Visitas muestra desde aquí. Vacío = se fija sola con la primera visita.'],
+        'visitas_ips_excluidas' => ['IPs que no se cuentan', 'ips', 'Opcional: la IP del taller o de tu casa, una por línea (también rangos, ej. 201.1.2.0/24). Lo normal es marcar tus dispositivos en Admin → Visitas.'],
     ],
     'Textos legales' => [
         'terminos_texto'   => ['Términos y condiciones', 'legal', ''],
@@ -91,8 +95,27 @@ function configuracion_validar(string $tipo, string $valor, string $etiqueta): a
         'horario'  => horario_parsear($valor) !== null
                         ? [mb_substr(str_replace("\r\n", "\n", $valor), 0, 500), null]
                         : [$valor, "«{$etiqueta}» no se entiende. Usa una línea por día, ej. «Lunes a sábado: 8:00-17:00» y «Domingo: cerrado»."],
+        'fecha'    => preg_match('/^\d{4}-\d{2}-\d{2}$/', $valor) && strtotime($valor) !== false
+                        ? [$valor, null] : [$valor, "«{$etiqueta}» debe ser una fecha válida."],
+        'ips'      => configuracion_validar_ips($valor, $etiqueta),
         default    => [mb_substr($valor, 0, $tipo === 'largo' ? 500 : 150), null],
     };
+}
+
+/**
+ * Lista de IPs o rangos (CIDR), una por línea. Devuelve [valor normalizado, error|null].
+ */
+function configuracion_validar_ips(string $valor, string $etiqueta): array
+{
+    $lineas = array_values(array_filter(array_map('trim', preg_split('/[\s,;]+/', $valor))));
+    foreach ($lineas as $linea) {
+        [$ip, $bits] = array_pad(explode('/', $linea, 2), 2, null);
+        $maximo = str_contains($ip, ':') ? 128 : 32;
+        if (!filter_var($ip, FILTER_VALIDATE_IP) || ($bits !== null && (!ctype_digit($bits) || (int) $bits > $maximo))) {
+            return [$valor, "«{$etiqueta}»: «{$linea}» no es una IP válida."];
+        }
+    }
+    return [implode("\n", array_slice($lineas, 0, 50)), null];
 }
 
 function configuracion_guardar(array $valores): void

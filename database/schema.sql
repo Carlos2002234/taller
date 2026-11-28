@@ -230,7 +230,9 @@ CREATE TABLE settings (
 
 -- ---------------------------------------------------------------------
 -- Visitas a la tienda (solo para el reporte del dueño).
--- Privacidad: NO se guarda la IP ni datos personales, y no se usan cookies.
+-- Se registra desde el navegador (public/js/visitas.js → POST /api/visita) solo si la página
+-- se vio de verdad; robots y herramientas sin JavaScript no cuentan. Ver docs/visitas.md.
+-- Privacidad: NO se guarda la IP ni datos personales, y no se usan cookies de rastreo.
 -- "visitante" es un código anónimo que cambia cada día (hash con una sal diaria
 -- que se descarta), así que no se puede seguir a una persona entre días.
 -- ---------------------------------------------------------------------

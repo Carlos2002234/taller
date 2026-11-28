@@ -21,12 +21,33 @@ for ($i = 0; $i < 12; $i++) {
 $mes = is_string($_GET['mes'] ?? null) && isset($opcionesMes[$_GET['mes']]) ? $_GET['mes'] : array_key_first($opcionesMes);
 $inicioMes = $mes . '-01';
 
-$resumen = visitas_resumen($inicioMes);
-$dias = visitas_por_dia($inicioMes);
-$origenes = visitas_por_origen($inicioMes);
-$paginas = visitas_paginas_top($inicioMes);
-$productos = visitas_productos_top($inicioMes);
-$pedidos = pedidos_creados_mes($inicioMes);
+// Este dispositivo: excluirlo del contador o volver a contarlo (cookie técnica "no contar")
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verificar_csrf();
+    $excluir = ($_POST['accion'] ?? '') === 'excluir_dispositivo';
+    marcar_no_contar($excluir);
+    avisar('exito', $excluir
+        ? 'Listo: este dispositivo ya no cuenta en las visitas.'
+        : 'Este dispositivo vuelve a contar (solo cuando no tengas sesión abierta en el panel).');
+    redirigir('admin/visitas?mes=' . rawurlencode($mes));
+}
+$dispositivoExcluido = visita_no_contar();
+$enlaceNoContar = url('no-contar/' . firma_enlace_no_contar());
+
+// Fecha de corte: antes de ella se contaba en el servidor y se colaban robots y pruebas
+$desde = visitas_desde();
+$verAnteriores = $desde !== '' && isset($_GET['anteriores']);
+$corte = $verAnteriores ? '' : $desde;
+$fechaLarga = fn (string $f): string => (int) substr($f, 8, 2) . ' de ' . $meses[(int) substr($f, 5, 2) - 1] . ' de ' . substr($f, 0, 4);
+$mesAntesDelCorte = $corte !== '' && $corte >= date('Y-m-d', strtotime($inicioMes . ' +1 month'));
+
+$resumen = visitas_resumen($inicioMes, $corte);
+$dias = visitas_por_dia($inicioMes, $corte);
+$origenes = visitas_por_origen($inicioMes, $corte);
+$paginas = visitas_paginas_top($inicioMes, $corte);
+$productos = visitas_productos_top($inicioMes, $corte);
+$pedidos = pedidos_creados_mes($inicioMes, $corte);
+$clarityId = (string) config('clarity.id', '');
 
 $maxDia = max([0, ...array_column($dias, 'visitantes')]);
 $maxOrigen = max([0, ...array_map('intval', array_column($origenes, 'entradas'))]);
@@ -43,9 +64,25 @@ $diaCorto = fn (string $fecha): string => (int) substr($fecha, 8, 2) . ' ' . sub
                 <option value="<?= e($clave) ?>" <?= $clave === $mes ? 'selected' : '' ?>><?= e($texto) ?></option>
             <?php endforeach; ?>
         </select>
+        <?php if ($verAnteriores): ?><input type="hidden" name="anteriores" value="1"><?php endif; ?>
         <noscript><button class="btn-claro btn-pequeno bg-white">Ver</button></noscript>
     </form>
 </div>
+
+<?php if ($desde !== ''): ?>
+    <!-- Contador nuevo: desde la fecha de corte solo cuentan personas reales -->
+    <div class="mt-4 rounded-lg border px-4 py-3 text-sm <?= $verAnteriores ? 'border-neutral-200 bg-amber-50 text-amber-900' : 'border-neutral-200 bg-white text-neutral-700' ?>">
+        <?php if ($verAnteriores): ?>
+            <strong>Estás viendo también los datos anteriores al <?= e($fechaLarga($desde)) ?>.</strong>
+            Antes de esa fecha los números incluían robots, escáneres y pruebas, así que se ven inflados.
+            <a href="<?= e(url('admin/visitas?mes=' . $mes)) ?>" class="font-semibold text-rivera-rojo hover:underline">Ver solo datos reales</a>
+        <?php else: ?>
+            Se cuentan solo personas reales desde el <strong><?= e($fechaLarga($desde)) ?></strong> (contador nuevo).
+            Antes de esa fecha los números incluían robots, escáneres y pruebas, y no se muestran.
+            <a href="<?= e(url('admin/visitas?mes=' . $mes . '&anteriores=1')) ?>" class="font-semibold text-rivera-rojo hover:underline">Ver también los anteriores</a>
+        <?php endif; ?>
+    </div>
+<?php endif; ?>
 
 <!-- Resumen del mes -->
 <div class="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -65,7 +102,13 @@ $diaCorto = fn (string $fecha): string => (int) substr($fecha, 8, 2) . ' ' . sub
 
 <?php if ($resumen['paginas'] === 0): ?>
     <div class="tarjeta-clara mt-6 px-6 py-12 text-center text-sm text-neutral-600">
-        Todavía no hay visitas registradas en este mes. Se empiezan a contar cuando la página está publicada y la visita alguien que no tiene sesión en el panel.
+        <?php if ($mesAntesDelCorte): ?>
+            Este mes es anterior al contador nuevo (<?= e($fechaLarga($corte)) ?>).
+            <a href="<?= e(url('admin/visitas?mes=' . $mes . '&anteriores=1')) ?>" class="font-semibold text-rivera-rojo hover:underline">Ver los datos viejos (incluyen robots)</a>
+        <?php else: ?>
+            Todavía no hay visitas registradas en este mes. Se cuentan las personas que abren la tienda en un navegador y la miran unos segundos;
+            no cuentan robots, ni tus dispositivos marcados, ni quien tiene sesión en el panel.
+        <?php endif; ?>
     </div>
 <?php else: ?>
 
@@ -177,7 +220,63 @@ $diaCorto = fn (string $fecha): string => (int) substr($fecha, 8, 2) . ' ' . sub
 </div>
 <?php endif; ?>
 
+<!-- Este dispositivo y comparación con Clarity -->
+<div class="mt-5 grid gap-5 lg:grid-cols-2">
+    <section class="tarjeta-clara p-5 sm:p-6" aria-labelledby="titulo-dispositivo">
+        <h2 id="titulo-dispositivo" class="text-lg">Tus dispositivos</h2>
+        <p class="mt-1 text-sm text-neutral-600">
+            Para que tus visitas y las del equipo no inflen los números. Cada navegador donde inicias sesión en el panel
+            queda excluido solo, aunque después cierres sesión.
+        </p>
+        <p class="mt-4 text-sm">
+            Este dispositivo:
+            <?php if ($dispositivoExcluido): ?>
+                <strong class="text-emerald-800">no cuenta</strong>
+            <?php else: ?>
+                <strong class="text-rivera-rojo">sí cuenta</strong> (cuando no tienes sesión abierta)
+            <?php endif; ?>
+        </p>
+        <form method="post" action="<?= e(url('admin/visitas?mes=' . $mes)) ?>" class="mt-3">
+            <?= csrf_campo() ?>
+            <?php if ($dispositivoExcluido): ?>
+                <input type="hidden" name="accion" value="incluir_dispositivo">
+                <button type="submit" class="btn-claro btn-pequeno bg-white">Volver a contar este dispositivo</button>
+            <?php else: ?>
+                <input type="hidden" name="accion" value="excluir_dispositivo">
+                <button type="submit" class="btn-primario btn-pequeno">Excluir este dispositivo</button>
+            <?php endif; ?>
+        </form>
+        <details class="mt-4 text-sm">
+            <summary class="cursor-pointer font-medium text-neutral-700">Excluir un navegador donde no inicias sesión</summary>
+            <p class="mt-2 text-neutral-600">
+                Por ejemplo, el navegador de Instagram o Facebook en tu celular, o el celular de alguien del equipo:
+                envíate este enlace (por WhatsApp) y ábrelo ahí. Es privado: no lo compartas con clientes.
+            </p>
+            <label for="enlace-no-contar" class="sr-only">Enlace para excluir un dispositivo</label>
+            <input id="enlace-no-contar" type="text" readonly value="<?= e($enlaceNoContar) ?>" class="campo-claro mt-2 font-mono text-xs">
+        </details>
+    </section>
+
+    <section class="tarjeta-clara p-5 sm:p-6" aria-labelledby="titulo-comparar">
+        <h2 id="titulo-comparar" class="text-lg">Comparar con Microsoft Clarity</h2>
+        <p class="mt-1 text-sm text-neutral-600">
+            Clarity también filtra robots. Los números no serán idénticos (Clarity cuenta sesiones y este reporte personas por día),
+            pero deben ser parecidos. Si aquí sale mucho más, avísanos.
+        </p>
+        <?php if ($clarityId !== ''): ?>
+            <a href="<?= e('https://clarity.microsoft.com/projects/view/' . rawurlencode($clarityId) . '/dashboard') ?>" target="_blank" rel="noopener"
+               class="btn-claro btn-pequeno mt-4 bg-white">Abrir Clarity ↗</a>
+        <?php else: ?>
+            <p class="mt-4 text-sm text-neutral-600">Clarity no está configurado (CLARITY_ID en .env).</p>
+        <?php endif; ?>
+        <p class="mt-4 text-xs text-neutral-500">
+            IPs propias y fecha del contador: <a href="<?= e(url('admin/configuracion#visitas')) ?>" class="font-semibold text-rivera-rojo hover:underline">Configuración</a>.
+        </p>
+    </section>
+</div>
+
 <p class="mt-4 text-xs text-neutral-500">
-    Las visitas son anónimas: no se guarda la IP ni datos personales, y no se usan cookies. No se cuentan robots (Google, Facebook…)
-    ni tus visitas mientras tienes sesión en el panel. Se guardan unos 13 meses.
+    Las visitas son anónimas: no se guarda la IP ni datos personales, y no se usan cookies de rastreo. Solo cuenta una página cuando
+    alguien la abre en un navegador y la mira unos segundos (o la toca); no cuentan robots, escáneres, pruebas automáticas,
+    tus dispositivos marcados ni quien tiene sesión en el panel. Se guardan unos 13 meses.
 </p>
