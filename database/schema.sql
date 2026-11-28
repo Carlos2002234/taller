@@ -244,10 +244,14 @@ CREATE TABLE visitas (
     entrada         TINYINT(1) NOT NULL DEFAULT 0,    -- 1 = llegó desde fuera del sitio (inicio de la visita)
     origen          VARCHAR(40) NULL,                 -- solo en entradas: facebook, instagram, google, directo...
     dispositivo     ENUM('celular','tablet','computadora') NOT NULL,
+    pais            CHAR(2) NULL,                     -- zona aproximada (Cloudflare, sin IP): código ISO del país
+    region          VARCHAR(80) NULL,                 -- provincia/región (ej. "Heredia"); NULL = desconocida
+    ciudad          VARCHAR(80) NULL,                 -- ciudad aproximada
     creado_en       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_visitas_fecha (fecha, visitante),
-    KEY idx_visitas_ruta (fecha, ruta)
+    KEY idx_visitas_ruta (fecha, ruta),
+    KEY idx_visitas_pais (fecha, pais)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------
