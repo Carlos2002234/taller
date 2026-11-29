@@ -57,6 +57,12 @@ http://:8080 {
 	@prohibido path_regexp prohibido \.(env|sql|log|ini|bak|md|sh|lock|json|dist|gz)$
 	respond @prohibido 403
 
+	# (Revisión de seguridad 2026-11) Las subidas NUNCA pasan a PHP: solo se sirven como archivos.
+	# El sitio guarda las fotos como .webp con nombre aleatorio; esto es defensa extra por si algún día
+	# aparece un archivo ejecutable en uploads/ (equivale a public/uploads/.htaccess en Apache).
+	@subidas_ejecutables path_regexp subidasejec (?i)^/uploads/.*\.(php\d?|phtml|phar|pht|cgi|pl|py|sh)$
+	respond @subidas_ejecutables 403
+
 	header -Server
 
 	# Encabezados de seguridad y caché de archivos estáticos (las páginas los reciben desde PHP)

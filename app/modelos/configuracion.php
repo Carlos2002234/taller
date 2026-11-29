@@ -149,3 +149,51 @@ function zona_borrar(int $id): void
 {
     db()->prepare('DELETE FROM shipping_zones WHERE id = ?')->execute([$id]);
 }
+
+/**
+ * Registra qué ajustes cambiaron (antes de guardarlos) y avisa al dueño si cambiaron los datos de pago.
+ * - Pagos: SINPE, IBAN y cédula enmascarados (últimos 4); titulares y banco tal cual.
+ * - Secretos: solo "cambió", nunca el valor.
+ * - Textos largos (legales, banner): solo el nombre del campo.
+ */
+function auditar_configuracion(array $nuevos): void
+{
+    $enmascarar = ['sinpe_numero', 'banco_iban', 'banco_cedula'];
+    $cambios = [];
+    $lineasPago = [];
+    foreach (CONFIGURACION_CAMPOS as $seccion => $campos) {
+        foreach ($campos as $clave => [$etiqueta, $tipo]) {
+            if (!array_key_exists($clave, $nuevos)) {
+                continue;
+            }
+            $antes = (string) ajuste($clave);
+            $despues = (string) $nuevos[$clave];
+            $normal = fn (string $v): string => strtoupper(trim($v)) === 'PENDIENTE' ? '' : trim($v);
+            if ($normal($antes) === $normal($despues)) {
+                continue;
+            }
+            if ($tipo === 'secreto') {
+                $cambios[$clave] = 'cambió';
+            } elseif (in_array($clave, $enmascarar, true)) {
+                $cambios[$clave] = [enmascarar($antes), enmascarar($despues)];
+            } elseif (in_array($tipo, ['largo', 'legal', 'horario'], true)) {
+                $cambios[$clave] = 'cambió';
+            } else {
+                $cambios[$clave] = [mb_substr($antes, 0, 200), mb_substr($despues, 0, 200)];
+            }
+            if ($seccion === 'Pagos') {
+                $valor = $cambios[$clave];
+                $lineasPago[] = $etiqueta . ': ' . (is_array($valor) ? ($valor[0] ?: '(vacío)') . ' → ' . ($valor[1] ?: '(vacío)') : $valor);
+            }
+        }
+    }
+    if (!$cambios) {
+        return;
+    }
+    registrar_auditoria($lineasPago ? 'config.pagos' : 'config.cambio', ['cambios' => $cambios]);
+    if ($lineasPago) {
+        alertar_seguridad('Cambiaron los DATOS DE PAGO de la tienda', array_merge($lineasPago, [
+            'Los clientes ya ven estos datos en las instrucciones de pago.',
+        ]));
+    }
+}

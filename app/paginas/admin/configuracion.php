@@ -47,7 +47,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $valores[$clave] = '';
                     continue;
                 }
-                [$valor, $error] = configuracion_validar($tipo, $texto($clave), $etiqueta);
+                // Textos legales: hasta 20 000 caracteres (antes se recortaban a 500 al guardar)
+                [$valor, $error] = configuracion_validar($tipo, $texto($clave, $tipo === 'legal' ? 20000 : 500), $etiqueta);
                 $valores[$clave] = $valor;
                 if ($error) {
                     $errores[] = $error;
@@ -57,6 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         if (!$errores) {
+            auditar_configuracion($nuevos);
             configuracion_guardar($nuevos);
             avisar('exito', 'Configuración guardada.');
             redirigir('admin/configuracion');
@@ -73,6 +75,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $zonaId = $accion === 'zona_guardar' && ctype_digit($texto('id', 10)) ? (int) $texto('id', 10) : null;
             zona_guardar($zonaId, $nombre, $texto('descripcion', 255) ?: null, (int) $tarifa, (int) ($orden ?: 0), isset($_POST['activa']));
+            registrar_auditoria($zonaId ? 'envio.zona_editar' : 'envio.zona_crear',
+                ['zona_id' => $zonaId, 'nombre' => $nombre, 'tarifa' => (int) $tarifa, 'activa' => isset($_POST['activa'])]);
             avisar('exito', $zonaId ? 'Zona actualizada.' : 'Zona agregada.');
         }
         redirigir('admin/configuracion#envios');
@@ -80,6 +84,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($accion === 'zona_borrar' && ctype_digit($texto('id', 10))) {
         zona_borrar((int) $texto('id', 10));
+        registrar_auditoria('envio.zona_borrar', ['zona_id' => (int) $texto('id', 10)]);
         avisar('exito', 'Zona borrada.');
         redirigir('admin/configuracion#envios');
     }

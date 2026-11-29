@@ -34,6 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if (($_POST['confirmado'] ?? '') === '1') {
             $n = eliminar_consultas($ids);
+            registrar_auditoria('consultas.eliminar', ['ids' => array_values(array_map('intval', $ids)), 'eliminadas' => $n]);
             avisar('exito', $n === 1 ? 'Se eliminó 1 consulta.' : 'Se eliminaron ' . $n . ' consultas.');
             redirigir($rutaVolver);
         }

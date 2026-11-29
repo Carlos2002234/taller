@@ -67,6 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $volverAqui($id);
             }
             producto_borrar($id);
+            registrar_auditoria('producto.borrar', ['producto_id' => $id, 'nombre' => $producto['nombre']]);
             avisar('exito', '«' . $producto['nombre'] . '» se borró.');
             redirigir('admin/productos');
         }
@@ -121,6 +122,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'destacado'       => $campo['destacado'],
                     'activo'          => $campo['activo'],
                 ]);
+                // Auditoría: precios, stock y visibilidad (quién y cuándo)
+                $cambiosProducto = [];
+                foreach (['precio' => $precio, 'precio_anterior' => $precioAnterior, 'stock' => (int) $campo['stock'], 'activo' => (int) $campo['activo']] as $c => $nuevo) {
+                    $viejo = $producto ? ($producto[$c] === null ? null : (int) $producto[$c]) : null;
+                    if (!$producto || $viejo !== ($nuevo === null ? null : (int) $nuevo)) {
+                        $cambiosProducto[$c] = [$viejo, $nuevo === null ? null : (int) $nuevo];
+                    }
+                }
+                if ($cambiosProducto) {
+                    registrar_auditoria($producto ? 'producto.editar' : 'producto.crear',
+                        ['producto_id' => $nuevoId, 'nombre' => $campo['nombre'], 'cambios' => $cambiosProducto]);
+                }
                 avisar('exito', $id ? 'Cambios guardados.' : 'Producto creado.');
                 foreach (producto_agregar_fotos($nuevoId, archivos_subidos($_FILES['fotos'] ?? [])) as $errorFoto) {
                     avisar('error', $errorFoto);

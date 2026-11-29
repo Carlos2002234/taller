@@ -76,3 +76,51 @@ function usuario_verificar_clave(int $id, string $clave): bool
     $hash = $stmt->fetchColumn();
     return is_string($hash) && password_verify($clave, $hash);
 }
+
+/**
+ * Auditoría y aviso al dueño de altas, cambios de rol, reactivaciones y contraseñas puestas por el dueño.
+ * Nunca se guarda la contraseña: solo que cambió.
+ */
+function auditar_cambio_usuario(?array $antes, int $id, array $despues, bool $cambioClave): void
+{
+    $quien = $despues['nombre'] . ' (' . $despues['email'] . ')';
+    if ($antes === null) {
+        registrar_auditoria('usuario.crear', ['usuario_id' => $id, 'email' => $despues['email'], 'rol' => $despues['rol'], 'activo' => $despues['activo']]);
+        alertar_seguridad('Nuevo usuario del panel: ' . $quien, ['Rol: ' . ROLES[$despues['rol']], $despues['activo'] ? 'Activo' : 'Inactivo']);
+        return;
+    }
+
+    $cambios = [];
+    foreach (['nombre', 'email', 'rol'] as $c) {
+        if ((string) $antes[$c] !== (string) $despues[$c]) {
+            $cambios[$c] = [$antes[$c], $despues[$c]];
+        }
+    }
+    if ((bool) $antes['activo'] !== $despues['activo']) {
+        $cambios['activo'] = [(bool) $antes['activo'], $despues['activo']];
+    }
+    if ($cambioClave) {
+        $cambios['clave'] = 'cambiada por el dueño';
+    }
+    if (!$cambios) {
+        return;
+    }
+    registrar_auditoria('usuario.editar', ['usuario_id' => $id, 'cambios' => $cambios]);
+
+    $lineas = [];
+    if (isset($cambios['rol'])) {
+        $lineas[] = 'Rol: ' . ROLES[$antes['rol']] . ' → ' . ROLES[$despues['rol']];
+    }
+    if (isset($cambios['activo'])) {
+        $lineas[] = $despues['activo'] ? 'Usuario REACTIVADO' : 'Usuario desactivado';
+    }
+    if (isset($cambios['email'])) {
+        $lineas[] = 'Correo de ingreso: ' . $antes['email'] . ' → ' . $despues['email'];
+    }
+    if ($cambioClave) {
+        $lineas[] = 'Contraseña cambiada por el dueño (sus sesiones abiertas se cerraron)';
+    }
+    if ($lineas) {
+        alertar_seguridad('Cambio en el usuario del panel ' . $quien, $lineas);
+    }
+}

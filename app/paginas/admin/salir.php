@@ -8,6 +8,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 verificar_csrf();
+registrar_auditoria('logout');
 cerrar_sesion_admin();
 avisar('exito', 'Cerraste sesión.');
 redirigir('admin/login');

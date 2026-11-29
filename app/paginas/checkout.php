@@ -19,8 +19,23 @@ $campo = [
     'zona_envio_id' => '', 'direccion' => '', 'notas' => '',
 ];
 
+// Idempotencia: cada formulario lleva un identificador de intento (secreto, aleatorio). Si el mismo
+// envío llega dos veces (doble toque, reintento del navegador o de la red), el segundo espera al primero
+// y NO crea otro pedido: lleva al ya creado. Ver checkout_tomar_intento() en app/modelos/pedidos.php.
+$intento = bin2hex(random_bytes(16));
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verificar_csrf();
+
+    $intentoRecibido = is_string($_POST['intento'] ?? null) && preg_match('/^[a-f0-9]{32}$/', $_POST['intento']) ? $_POST['intento'] : null;
+    [$candadoIntento, $yaCreado] = $intentoRecibido ? checkout_tomar_intento($intentoRecibido) : [null, null];
+    if ($yaCreado && pedido_por_id($yaCreado)) {
+        iniciar_sesion();
+        $_SESSION['pedido_confirmado'] = $yaCreado;
+        autorizar_pedido($yaCreado);
+        redirigir('pedido-confirmado');
+    }
+    $intento = $intentoRecibido ?? $intento;   // si hay errores, el formulario conserva el mismo intento
 
     // Texto recibido: solo UTF-8 válido (si no, se descarta y la validación pide el dato de nuevo)
     $texto = function (string $clave, int $max): string {
@@ -106,6 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             regenerar_sesion();
             $_SESSION['pedido_confirmado'] = (int) $resultado['pedido']['id'];
             autorizar_pedido((int) $resultado['pedido']['id']);
+            checkout_registrar_intento($candadoIntento, (int) $resultado['pedido']['id']);
             redirigir('pedido-confirmado');
         }
         $errores = $resultado['errores'];
@@ -145,6 +161,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <form method="post" action="<?= e(url('checkout')) ?>" class="mt-6 grid gap-8 lg:grid-cols-[1fr_24rem]" data-checkout-formulario novalidate>
         <?= csrf_campo() ?>
+        <input type="hidden" name="intento" value="<?= e($intento) ?>">
         <input type="hidden" name="carrito" value="" data-checkout-carrito>
         <input type="hidden" name="utm_source" data-utm="utm_source">
         <input type="hidden" name="utm_medium" data-utm="utm_medium">

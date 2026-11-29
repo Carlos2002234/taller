@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 require_once RAIZ . '/app/modelos/usuarios.php';
 require_once RAIZ . '/app/modelos/intentos.php';
+require_once RAIZ . '/app/modelos/auditoria.php';
 
 const ADMIN_INACTIVIDAD_SEGUNDOS = 2 * 60 * 60; // la sesión se cierra tras 2 horas sin uso
 
@@ -36,9 +37,10 @@ function usuario_actual(): ?array
         return $usuario = null;
     }
 
-    // Si el usuario fue desactivado o borrado, se cierra su sesión
+    // Si el usuario fue desactivado o borrado, o si su contraseña cambió (en otro navegador o
+    // la cambió el dueño), se cierra esta sesión
     $datos = usuario_por_id((int) $id);
-    if (!$datos || !$datos['activo']) {
+    if (!$datos || !$datos['activo'] || !huella_sesion_valida((int) $id)) {
         cerrar_sesion_admin();
         return $usuario = null;
     }
@@ -56,12 +58,41 @@ function usuario_sin_renovar(): ?array
     iniciar_sesion();
     $id = $_SESSION['admin_id'] ?? null;
     $vigente = $id && time() - ($_SESSION['admin_ultimo'] ?? 0) <= ADMIN_INACTIVIDAD_SEGUNDOS;
+    $huella = (string) ($_SESSION['admin_huella'] ?? '');
     session_write_close(); // libera la sesión enseguida para no frenar otras páginas abiertas
     if (!$vigente) {
         return null;
     }
     $datos = usuario_por_id((int) $id);
-    return $datos && $datos['activo'] ? $datos : null;
+    return $datos && $datos['activo'] && hash_equals(huella_clave((int) $id), $huella) ? $datos : null;
+}
+
+/**
+ * Huella de la contraseña actual del usuario (no revela nada de la contraseña ni del hash).
+ * Se guarda en la sesión al ingresar: si la contraseña cambia, las sesiones viejas dejan de valer.
+ */
+function huella_clave(int $usuarioId): string
+{
+    $stmt = db()->prepare('SELECT password_hash FROM users WHERE id = ?');
+    $stmt->execute([$usuarioId]);
+    $hash = (string) $stmt->fetchColumn();
+    return $hash === '' ? '' : hash_hmac('sha256', $hash, 'sesion-panel|' . $usuarioId);
+}
+
+function huella_sesion_valida(int $usuarioId): bool
+{
+    $huella = (string) ($_SESSION['admin_huella'] ?? '');
+    return $huella !== '' && hash_equals(huella_clave($usuarioId), $huella);
+}
+
+/**
+ * Tras cambiar la propia contraseña: esta sesión sigue abierta, las demás se cierran.
+ */
+function renovar_huella_sesion(int $usuarioId): void
+{
+    iniciar_sesion();
+    regenerar_sesion();
+    $_SESSION['admin_huella'] = huella_clave($usuarioId);
 }
 
 /**
@@ -110,6 +141,17 @@ function iniciar_sesion_admin(string $email, string $clave, string $ip): ?string
 
     registrar_intento('login', $email, $ip, $correcto);
     if (!$correcto) {
+        // Si con este fallo el correo o la conexión quedaron bloqueados, se registra y se avisa al dueño
+        if (intentos_bloqueado('login', $ip) || intentos_bloqueada_clave('login', $email)) {
+            // Máximo un aviso cada 10 minutos (un ataque con muchos correos no debe inundar el Telegram)
+            if (auditoria_eventos_recientes('login.bloqueo', 10) === 0) {
+                alertar_seguridad('Login del panel bloqueado por intentos fallidos', [
+                    'Correo intentado: ' . $email,
+                    'Bloqueo de ' . INTENTOS_MINUTOS_BLOQUEO . ' minutos.',
+                ]);
+            }
+            registrar_auditoria('login.bloqueo', ['correo' => $email], null);
+        }
         return 'Correo o contraseña incorrectos.';
     }
 
@@ -121,7 +163,9 @@ function iniciar_sesion_admin(string $email, string $clave, string $ip): ?string
     regenerar_sesion();
     $_SESSION['admin_id'] = (int) $usuario['id'];
     $_SESSION['admin_ultimo'] = time();
+    $_SESSION['admin_huella'] = huella_clave((int) $usuario['id']);
     db()->prepare('UPDATE users SET ultimo_acceso = NOW() WHERE id = ?')->execute([$usuario['id']]);
+    registrar_auditoria('login.ok', [], usuario_por_id((int) $usuario['id']));
 
     return null;
 }
@@ -129,6 +173,6 @@ function iniciar_sesion_admin(string $email, string $clave, string $ip): ?string
 function cerrar_sesion_admin(): void
 {
     iniciar_sesion();
-    unset($_SESSION['admin_id'], $_SESSION['admin_ultimo']);
+    unset($_SESSION['admin_id'], $_SESSION['admin_ultimo'], $_SESSION['admin_huella']);
     regenerar_sesion();
 }

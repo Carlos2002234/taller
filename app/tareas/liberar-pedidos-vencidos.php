@@ -15,6 +15,10 @@ if (PHP_SAPI !== 'cli') {
 
 require dirname(__DIR__) . '/config/config.php';
 require RAIZ . '/app/modelos/pedidos.php';
+require_once RAIZ . '/app/modelos/auditoria.php';
 
 $cancelados = liberar_pedidos_vencidos();
 echo date('Y-m-d H:i:s') . " — pedidos vencidos cancelados: {$cancelados}\n";
+
+// Retención: auditoría (2 años) e intentos de login/seguimiento (90 días)
+limpiar_registros_viejos();
